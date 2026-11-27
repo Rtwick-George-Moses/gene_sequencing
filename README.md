@@ -1,89 +1,53 @@
 # gene_sequencing
 
-### 1\. Sequence Differentiation:
+Find where pieces of one DNA sequence appear in another, by turning bases into numbers and comparing those numbers instead of letters.
 
-Goal: Differentiate two DNA sequences (s1 and s2) to a minimal combined length.
+## How it works
 
-Method:
+**1. Turn bases into numbers.**
 
-Assign numerical values to DNA bases:
+| Base | T | A | G | C |
+|---|---|---|---|---|
+| Value | 1 | -2 | 3 | -4 |
 
-T: 1
+So `GACT` becomes `3, -2, -4, 1`.
 
-A: -2
+**2. Take differences, again and again.** Subtract each number from the one before it to get a shorter list. Repeat on that list, and so on.
 
-G: 3
+```
+3, -2, -4, 1      (the bases)
+5, 2, -5          (depth 1)
+3, 7              (depth 2)
+-4                (depth 3)
+```
 
-C: -4
+Each number at depth `d` summarises a stretch of `d + 1` bases.
 
-Subtract the corresponding values for each base position between s1 and s2.
+**3. Look for matches.** If a number in one sequence's list equals a number in the other's at the same depth, the two stretches *might* be the same. Each candidate is then checked, and confirmed matches are stored as `(x, y, d)`:
 
-### 2\. Subsequence Matching:
+- `x`: start position in the first sequence
+- `y`: start position in the second sequence
+- `d`: depth, so the match is `d + 1` bases long
 
-Goal: Identify potential matching subsequences between the differentiated sequences.
+**4. Build an alignment.** Confirmed matches that don't overlap are chained together, and each chain is scored by how many bases it matches. *(Work in progress.)*
 
-Method:
+**5. Score gaps and mismatches.** *(Not started.)*
 
-Compare the differentiated sequences.
+## Notebooks
 
-If a section in both sequences has the same value, it might be a matching subsequence.
+- [`learning.ipynb`](learning.ipynb): the original working notebook. It confirms each candidate by comparing the actual bases.
+- [`playground.ipynb`](playground.ipynb): a small, clean version to experiment with. It confirms each candidate by comparing **both** the sums and the differences instead of the bases (see below). Change the sequences at the top and re-run.
 
-However, verify the actual base sequence for confirmation (e.g., s1\[4:10\] and s2\[0:6\] might have the same differentiated value but not be identical base sequences).
+## Why the check is needed, and when it can be trusted
 
-### 3\. Finding All Potential Subsequences:
+Differences alone can be fooled. `TCTC` (1, -4, 1, -4) and `GAGA` (3, -2, 3, -2) differ by 2 at every position, so all their differences are equal even though the bases are not.
 
-Goal: Identify all possible matching subsequences of any length (from 1 to n).
+Adding **sums** (each number plus the next) alongside the differences fixes this. For a stretch of `n` bases, if both the sums and the differences match at depth `n // 2` or less, the two stretches are guaranteed to be identical. Go deeper than that and false matches become possible.
 
-Method:
+Things to watch out for:
 
-Iterate through all possible starting positions in both sequences.
+- **Big numbers.** The values roughly double with each depth. Python's built-in integers handle this fine; fixed-size types like NumPy `int64` can overflow past about depth 60.
+- **DNA only has 4 letters.** With just A, C, G and T, false matches often don't show up until deeper than `n // 2`. So `n // 2` is a safe limit, not the exact point where things break.
+- **Splicing.** A finished gene transcript has gaps cut out of it, so it usually won't appear as one unbroken stretch of the genome. Search for the individual pieces (exons) instead.
 
-Store potential subsequences as tuples containing:
-
-(x, y, diff)
-
-x: Start position on s1
-
-y: Start position on s2
-
-diff: Difference value (length of the subsequence + 1)
-
-Append these tuples to a dictionary.
-
-Sort the dictionary in descending order of subsequence length (diff).
-
-### 4\. Building the Alignment (Work in Progress):
-
-Goal: Combine the identified subsequences into a final alignment while considering compatibility with all other subsequences.
-
-(Details of this step are not provided in the code snippet)
-
-### 5\. Scoring (Work in Progress):
-
-Goal: Assign a score to the final alignment based on its quality, potentially considering factors like:
-
-Number of matching bases
-
-Number of mismatches or gaps
-
-Length of the alignment
-
-Note: This explanation is based on the code comments and might require further clarification for the specific application.
-
-
-
-
-
-
-
-## Correctness
-
-The recursive sum/difference encoding $E_k(x) = (S^k x, D^k x)$, where $(Sx)_i = x_i + x_{i+1}$ and $(Dx)_i = x_i - x_{i+1}$, is **collision-free for depth $k \le \lfloor n/2 \rfloor$** on sequences of length $n$, under exact (unbounded integer) arithmetic and any injective base-to-integer mapping. So a genome window of length $n$ whose encoding equals a query's encoding at a safe depth is guaranteed to be the query itself. For $k > \lfloor n/2 \rfloor$ the map is not injective over the integers. The guarantee needs **both** the sum and difference vectors, compared in full; differences alone are not injective for any $k \ge 1$.
-
-Caveats:
-
-- **Overflow:** entries grow roughly like $4 \cdot 2^k$. Fixed-width types (e.g. NumPy `int64`) can overflow past about depth 60, and floats lose exactness past about depth 50. Use Python `int` or another exact type.
-- **Alphabet:** over $\{A,C,G,T\}$ only, collisions can first appear deeper than $\lfloor n/2 \rfloor$. The bound is a safe depth, not the exact DNA threshold.
-- **Splicing:** mature transcripts are spliced, so a whole transcript usually isn't a contiguous genomic window. Match exons or pre-mRNA instead.
-
-Full proof: [PROOF.md](PROOF.md). Numerical checks: [verify_encoding.py](verify_encoding.py) (`python3 verify_encoding.py`).
+The full proof is in [PROOF.md](PROOF.md). Run `python3 verify_encoding.py` to check it numerically.
