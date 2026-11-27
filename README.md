@@ -75,3 +75,15 @@ Note: This explanation is based on the code comments and might require further c
 
 
 
+
+## Correctness
+
+The recursive sum/difference encoding $E_k(x) = (S^k x, D^k x)$, where $(Sx)_i = x_i + x_{i+1}$ and $(Dx)_i = x_i - x_{i+1}$, is **collision-free for depth $k \le \lfloor n/2 \rfloor$** on sequences of length $n$, under exact (unbounded integer) arithmetic and any injective base-to-integer mapping. So a genome window of length $n$ whose encoding equals a query's encoding at a safe depth is guaranteed to be the query itself. For $k > \lfloor n/2 \rfloor$ the map is not injective over the integers. The guarantee needs **both** the sum and difference vectors, compared in full; differences alone are not injective for any $k \ge 1$.
+
+Caveats:
+
+- **Overflow:** entries grow roughly like $4 \cdot 2^k$. Fixed-width types (e.g. NumPy `int64`) can overflow past about depth 60, and floats lose exactness past about depth 50. Use Python `int` or another exact type.
+- **Alphabet:** over $\{A,C,G,T\}$ only, collisions can first appear deeper than $\lfloor n/2 \rfloor$. The bound is a safe depth, not the exact DNA threshold.
+- **Splicing:** mature transcripts are spliced, so a whole transcript usually isn't a contiguous genomic window. Match exons or pre-mRNA instead.
+
+Full proof: [PROOF.md](PROOF.md). Numerical checks: [verify_encoding.py](verify_encoding.py) (`python3 verify_encoding.py`).
