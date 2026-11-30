@@ -33,6 +33,49 @@ Each number at depth `d` summarises a stretch of `d + 1` bases.
 
 **5. Score gaps and mismatches.** *(Not started.)*
 
+## Shoot: the package
+
+`shoot` is a BLAST-style DNA search tool built on this idea, written in JAX. It finds exact short matches ("seeds") by comparing sum/difference encodings, then extends them into scored local alignments with gaps, like `blastn`.
+
+```bash
+pip install -e .
+```
+
+Index the genome once (like `makeblastdb`), then search it as often as you like:
+
+```bash
+shoot index genome.fa genome.shoot
+```
+
+```bash
+shoot search -q query.fa -d genome.shoot -e 1e-10 > hits.tsv
+```
+
+`-d` also accepts a FASTA file directly, which indexes it on the fly. Output uses the same 12 columns as `blastn -outfmt 6`. From Python:
+
+```python
+import shoot
+
+index = shoot.Index.build("genome.fa")  # or shoot.Index.load("genome.shoot")
+for hit in shoot.search("query.fa", index):
+    print(hit.query_id, hit.subject_id, hit.percent_identity, hit.evalue)
+```
+
+How a search runs:
+
+1. **Seed:** encode every 11-base window at depth 5 (= 11 // 2), so equal encodings mean identical bases. The index stores the genome's encodings (hashed and sorted); each query window is looked up and confirmed by comparing full encodings.
+2. **Extend without gaps:** grow each seed along its diagonal until the score drops too far (X-drop).
+3. **Extend with gaps:** for hits scoring at least 27 bits, run a gapped (affine) Smith-Waterman in a box around the hit, growing the box until the alignment fits.
+4. **Score:** bit scores and E-values from Karlin-Altschul statistics. Both strands are searched.
+
+Limits:
+
+- **Speed:** against `blastn` 2.12 on 120 simulated 1 kb queries vs a 2 Mbp genome, Shoot found the same hits (119/120 each, same alignment scores in 117/119) but took 33 s against BLAST's 0.3 s on CPU. Most of the time is the gapped alignment step; seeding by encoding is equivalent to exact string matching, so it can't beat BLAST's hash table in principle.
+- **Scale:** sequences are held in memory, so it suits genomes up to roughly bacterial size.
+- **Scope:** DNA only. Built-in E-value statistics cover only the default scoring (reward 2, penalty -3, gaps 5/2); for other scores pass `SearchParams(karlin=KarlinAltschul(lambda_, k))`. No low-complexity filtering yet.
+
+Run the tests with `pip install -e ".[dev]"` then `pytest`.
+
 ## Notebooks
 
 - [`learning.ipynb`](learning.ipynb): the original working notebook. It confirms each candidate by comparing the actual bases.

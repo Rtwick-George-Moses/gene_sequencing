@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shoot"
+version = "0.1.0"
+description = "BLAST-style DNA search using a collision-free sum/difference encoding for seeds"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["jax>=0.4.30", "numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+shoot = "shoot.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shoot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
