@@ -63,7 +63,7 @@ for hit in shoot.search("query.fa", index):
 
 How a search runs:
 
-1. **Seed:** encode every 11-base window at depth 5 (= 11 // 2), so equal encodings mean identical bases. The index stores the genome's encodings (hashed and sorted); each query window is looked up and confirmed by comparing full encodings.
+1. **Seed:** encode every 11-base window at depth 5 (= 11 // 2), so equal encodings mean identical bases. The index stores each genome window's full encoding as its key (no hashing), sorted once. A query window is a hit when its encoding equals a genome window's, which by the proof means identical bases, for any word size.
 2. **Extend without gaps:** grow each seed along its diagonal until the score drops too far (X-drop).
 3. **Extend with gaps:** for hits scoring at least 27 bits, run a gapped (affine) Smith-Waterman in a box around the hit, growing the box until the alignment fits.
 4. **Score:** bit scores and E-values from Karlin-Altschul statistics. Both strands are searched.

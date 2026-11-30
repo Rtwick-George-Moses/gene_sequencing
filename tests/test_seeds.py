@@ -41,3 +41,17 @@ def test_index_lookup_matches_find_seeds(rng):
     index = Index.build([Record("s", s)], word_size=8)
     got = {tuple(map(int, r)) for r in index.sequences[0].seeds(q)}
     assert got == {tuple(map(int, r)) for r in find_seeds(q, s, 8)} == brute_force(q, s, 8)
+
+
+@pytest.mark.parametrize("w", [6, 11, 13, 20])
+def test_encoding_keys_are_exact(rng, w):
+    """Equal keys must mean identical windows, and different windows different keys."""
+    from shoot.seeds import encode_keys
+
+    seq = random_dna(rng, 20000)
+    pos, keys = encode_keys(seq, w)
+    seen: dict[bytes, str] = {}
+    for p, key in zip(pos, keys, strict=True):
+        word = seq[p : p + w]
+        assert seen.setdefault(key.tobytes(), word) == word
+    assert len(seen) == len({seq[p : p + w] for p in pos})

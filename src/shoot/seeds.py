@@ -1,96 +1,86 @@
-"""Encoding helpers for exact seed matching."""
+"""Exact seed matching, keyed directly by the sum/difference encoding.
+
+There is no hashing. A window of ``w`` bases is keyed by its full encoding
+``(S^k x, D^k x)`` at depth ``k = w // 2``, stored as the raw bytes of a fixed-width
+integer row. Keys are sorted once and binary-searched, so two windows match exactly
+when their encodings are equal, which by the injectivity theorem (PROOF.md) means
+identical bases. This holds for every word size.
+"""
 
 from __future__ import annotations
 
-from functools import cache
-from math import comb
-
 import numpy as np
 
-from .encoding import encode_windows, safe_depth, to_values
+from .encoding import BASE_VALUES, encode_windows, safe_depth, to_values
 
-__all__ = ["collapse_diagonals", "encode_and_hash", "find_seeds", "window_codes"]
+__all__ = [
+    "as_keys",
+    "collapse_diagonals",
+    "encode_keys",
+    "find_seeds",
+    "key_dtype",
+    "lookup",
+    "sort_keys",
+]
 
-# Fixed odd multipliers for hashing encoding rows to one uint64 each.
-_MULTIPLIERS = np.random.default_rng(0x5EED).integers(1, 2**63, size=64, dtype=np.uint64) | 1
+_MAX_VALUE = max(abs(v) for v in BASE_VALUES.values())
 
 
-def hash_codes(codes: np.ndarray) -> np.ndarray:
-    """One uint64 per encoding row. Equal rows give equal keys; collisions are possible."""
-    with np.errstate(over="ignore"):
-        return (codes.astype(np.uint64) * _MULTIPLIERS[: codes.shape[1]]).sum(
-            axis=1, dtype=np.uint64
-        )
+def key_dtype(word_size: int) -> np.dtype:
+    """Smallest signed integer type that holds every encoding entry for this word size."""
+    bound = _MAX_VALUE * 2 ** safe_depth(word_size)
+    for dtype in (np.int8, np.int16, np.int32):
+        if bound <= np.iinfo(dtype).max:
+            return np.dtype(dtype)
+    raise OverflowError(f"word size {word_size} is too large to encode in int32")
 
 
-def encode_and_hash(sequence: str, word_size: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Encodings of the valid windows of ``sequence``: ``(positions, codes, keys)``."""
+def as_keys(codes: np.ndarray, word_size: int) -> np.ndarray:
+    """View each encoding row as one fixed-size byte string, so rows sort and compare whole."""
+    rows = np.ascontiguousarray(codes, dtype=key_dtype(word_size))
+    return rows.view(np.dtype((np.void, rows.shape[1] * rows.itemsize))).ravel()
+
+
+def keys_to_codes(keys: np.ndarray, word_size: int) -> np.ndarray:
+    """Inverse of :func:`as_keys`: the encoding rows as a 2-D integer array."""
+    dtype = key_dtype(word_size)
+    return keys.view(dtype).reshape(len(keys), -1)
+
+
+def encode_keys(sequence: str, word_size: int) -> tuple[np.ndarray, np.ndarray]:
+    """``(positions, keys)``: each window without unknown bases and its encoding as a key."""
     codes, valid = map(np.asarray, encode_windows(to_values(sequence), word_size))
     positions = np.flatnonzero(valid)
-    codes = codes[positions]
-    return positions, codes, hash_codes(codes)
+    return positions, as_keys(codes[positions], word_size)
 
 
-@cache
-def _encoding_matrix(window: int) -> np.ndarray:
-    """``E_k`` as a ``(window, 2 * (window - k))`` matrix, with ``k = window // 2``."""
-    depth = safe_depth(window)
-    width = window - depth
-    m = np.zeros((window, 2 * width), dtype=np.int64)
-    for i in range(width):
-        for j in range(depth + 1):
-            m[i + j, i] = comb(depth, j)
-            m[i + j, width + i] = (-1) ** j * comb(depth, j)
-    return m
-
-
-def window_codes(values: np.ndarray, positions: np.ndarray, window: int) -> np.ndarray:
-    """Encodings of selected windows only, computed exactly with a matrix product."""
-    windows = values[positions[:, None] + np.arange(window)].astype(np.int64)
-    return windows @ _encoding_matrix(window)
+def sort_keys(positions: np.ndarray, keys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Order a subject's windows by key so :func:`lookup` can binary-search them."""
+    order = np.argsort(keys, kind="stable")
+    return positions[order], keys[order]
 
 
 def lookup(
-    q_positions: np.ndarray,
-    q_codes: np.ndarray,
-    q_keys: np.ndarray,
-    s_keys: np.ndarray,
-    s_positions: np.ndarray,
-    s_values: np.ndarray,
-    window: int,
+    q_positions: np.ndarray, q_keys: np.ndarray, s_positions: np.ndarray, s_keys: np.ndarray
 ) -> np.ndarray:
-    """Seeds between query windows and a subject whose keys are sorted.
-
-    Candidates are joined on the hash key, then confirmed by comparing the full
-    encodings, so a hash collision never produces a false seed.
-    """
+    """Every ``(query_pos, subject_pos)`` whose encodings are equal; ``s_keys`` must be sorted."""
     lo = np.searchsorted(s_keys, q_keys, side="left")
     hi = np.searchsorted(s_keys, q_keys, side="right")
     counts = hi - lo
     q_idx = np.repeat(np.arange(q_keys.size), counts)
     offsets = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
-    s_pos = s_positions[np.repeat(lo, counts) + offsets]
-    exact = np.all(q_codes[q_idx] == window_codes(s_values, s_pos, window), axis=1)
-    return collapse_diagonals(np.stack([q_positions[q_idx[exact]], s_pos[exact]], axis=1))
+    s_idx = np.repeat(lo, counts) + offsets
+    return collapse_diagonals(np.stack([q_positions[q_idx], s_positions[s_idx]], axis=1))
 
 
 def find_seeds(query: str, subject: str, word_size: int) -> np.ndarray:
     """Return an ``(n, 2)`` array of ``(query_pos, subject_pos)`` for every exact word hit.
 
-    Hits are found by comparing window encodings, not letters; by the injectivity
-    theorem the two are equivalent. Consecutive hits on the same diagonal are
-    collapsed to the first one, since extension rediscovers the rest. For repeated
-    searches against the same subject, build an :class:`~shoot.Index` instead.
+    Consecutive hits on the same diagonal are collapsed to the first one, since
+    extension rediscovers the rest. For repeated searches against the same subject,
+    build an :class:`~shoot.Index` instead.
     """
-    s_pos, _, s_keys = encode_and_hash(subject, word_size)
-    order = np.argsort(s_keys, kind="stable")
-    return lookup(
-        *encode_and_hash(query, word_size),
-        s_keys[order],
-        s_pos[order],
-        to_values(subject),
-        word_size,
-    )
+    return lookup(*encode_keys(query, word_size), *sort_keys(*encode_keys(subject, word_size)))
 
 
 def collapse_diagonals(seeds: np.ndarray) -> np.ndarray:

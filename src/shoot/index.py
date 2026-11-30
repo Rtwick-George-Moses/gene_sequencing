@@ -12,14 +12,13 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from .encoding import to_values
 from .extend import pad_sequence, to_indices
 from .io import Record, read_fasta
-from .seeds import encode_and_hash, lookup
+from .seeds import as_keys, encode_keys, keys_to_codes, lookup, sort_keys
 
 __all__ = ["Index", "SequenceIndex", "as_records"]
 
-_FORMAT_VERSION = 1
+_FORMAT_VERSION = 3
 
 Sequences = str | os.PathLike[str] | Iterable[Record]
 
@@ -33,26 +32,21 @@ def as_records(source: Sequences) -> Iterator[Record]:
 
 @dataclass(frozen=True, eq=False)
 class SequenceIndex:
-    """One database sequence with its window hash keys sorted for lookup."""
+    """One database sequence with every window's sum/difference encoding, sorted for lookup."""
 
     id: str
     sequence: str
     word_size: int
-    keys: np.ndarray = field(repr=False)  # sorted uint64 hash of each window's encoding
-    positions: np.ndarray = field(repr=False)  # window start for each key
+    positions: np.ndarray = field(repr=False)  # window starts, in key order
+    keys: np.ndarray = field(repr=False)  # sorted encodings, one byte-string key per window
 
     @classmethod
     def build(cls, record: Record, word_size: int) -> SequenceIndex:
-        positions, _, keys = encode_and_hash(record.sequence, word_size)
-        order = np.argsort(keys, kind="stable")
-        return cls(record.id, record.sequence, word_size, keys[order], positions[order])
+        positions, keys = sort_keys(*encode_keys(record.sequence, word_size))
+        return cls(record.id, record.sequence, word_size, positions, keys)
 
     def __len__(self) -> int:
         return len(self.sequence)
-
-    @cached_property
-    def values(self) -> np.ndarray:
-        return to_values(self.sequence)
 
     @cached_property
     def scoring_indices(self) -> np.ndarray:
@@ -63,14 +57,8 @@ class SequenceIndex:
         return pad_sequence(self.scoring_indices)
 
     def seeds(self, query: str) -> np.ndarray:
-        """``(query_pos, subject_pos)`` of every exact word hit of ``query`` in this sequence."""
-        return lookup(
-            *encode_and_hash(query, self.word_size),
-            self.keys,
-            self.positions,
-            self.values,
-            self.word_size,
-        )
+        """``(query_pos, subject_pos)`` of every word hit of ``query`` in this sequence."""
+        return lookup(*encode_keys(query, self.word_size), self.positions, self.keys)
 
 
 @dataclass(frozen=True, eq=False)
@@ -111,8 +99,8 @@ class Index:
         arrays = {"meta": np.array(json.dumps(meta))}
         for i, s in enumerate(self.sequences):
             arrays[f"seq{i}"] = np.frombuffer(s.sequence.encode("ascii"), dtype=np.uint8)
-            arrays[f"keys{i}"] = s.keys
             arrays[f"pos{i}"] = s.positions
+            arrays[f"codes{i}"] = keys_to_codes(s.keys, s.word_size)
         with Path(path).open("wb") as handle:  # a handle stops numpy appending ".npz"
             np.savez(handle, **arrays)
 
@@ -128,8 +116,8 @@ class Index:
                     id_,
                     data[f"seq{i}"].tobytes().decode("ascii"),
                     word_size,
-                    data[f"keys{i}"],
                     data[f"pos{i}"],
+                    as_keys(data[f"codes{i}"], word_size),
                 )
                 for i, id_ in enumerate(meta["ids"])
             )
